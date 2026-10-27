@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useMovies } from '../context/MovieContext';
 
 export default function RecommendationPanel() {
-  const { recommendations, showRecPanel, setShowRecPanel, tracker } = useMovies();
+  const { recommendations, showRecPanel, setShowRecPanel, tracker, recSource } = useMovies();
   const navigate = useNavigate();
 
   if (!showRecPanel || recommendations.length === 0) return null;
@@ -28,6 +28,16 @@ export default function RecommendationPanel() {
             color: 'white', padding: '1px 8px', borderRadius: 999
           }}>
             {recommendations.length}
+          </span>
+          <span style={{
+            fontSize: '0.62rem', fontWeight: 600,
+            background: recSource === 'colab' ? 'rgba(70,211,105,0.15)' : 'rgba(255,255,255,0.08)',
+            color: recSource === 'colab' ? 'var(--green)' : 'var(--text-muted)',
+            padding: '2px 7px', borderRadius: 999,
+            border: `1px solid ${recSource === 'colab' ? 'rgba(70,211,105,0.3)' : 'var(--border)'}`,
+            marginLeft: 4
+          }}>
+            {recSource === 'colab' ? 'Colab AI' : 'Local'}
           </span>
         </div>
         <button

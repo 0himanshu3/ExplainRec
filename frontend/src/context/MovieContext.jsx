@@ -48,8 +48,23 @@ export function MovieProvider({ children }) {
   const [showRecPanel, setShowRecPanel]   = useState(false);
   const [tracker, setTracker]             = useState({ ...DEFAULT_TRACKER });
   const [toasts, setToasts]               = useState([]);
+
+  // ── Toast helpers (declared early for use across hooks) ───────────────────
+  const addToast = useCallback((message, type = 'info') => {
+    const id = Date.now();
+    setToasts(prev => [...prev, { id, message, type }]);
+    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 3000);
+  }, []);
+
   const [debugOpen, setDebugOpen]         = useState(false);
   const [recentlyChanged, setRecentlyChanged] = useState({});
+
+  // ── Colab Cloud Integration State ──────────────────────────────────────────
+  const [colabUrl, setColabUrlState]      = useState(() => localStorage.getItem('cm_colab_url') || 'https://tusk-animating-judiciary.ngrok-free.dev');
+  const [colabStatus, setColabStatus]     = useState('disconnected'); // 'disconnected' | 'connecting' | 'connected' | 'error'
+  const [recSource, setRecSource]         = useState('local'); // 'local' | 'colab'
+  const [colabWeights, setColabWeights]   = useState({ persona: 0.5, session_mood: 0.5 });
+  const [isRecommending, setIsRecommending] = useState(false);
 
   // Refs that don't need re-renders
   const trackerRef   = useRef({ ...DEFAULT_TRACKER });
@@ -234,20 +249,159 @@ export function MovieProvider({ children }) {
       .slice(0, 6);
   }, [watchlist]);
 
-  // ── Recommend trigger (mirrors predict() in Grid4ge) ────────────────────
-  const recommend = useCallback(() => {
+  // ── Colab Connection Tester & URL Manager ────────────────────────────────
+  const testColabConnection = useCallback(async (urlToTest) => {
+    const target = (urlToTest !== undefined ? urlToTest : colabUrl).trim().replace(/\/+$/, '');
+    if (!target) {
+      setColabStatus('disconnected');
+      return false;
+    }
+    setColabStatus('connecting');
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 4000);
+      const res = await fetch(`${target}/health`, {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json',
+          'ngrok-skip-browser-warning': 'true'
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        setColabStatus('connected');
+        return true;
+      } else {
+        setColabStatus('error');
+        return false;
+      }
+    } catch {
+      setColabStatus('error');
+      return false;
+    }
+  }, [colabUrl]);
+
+  const saveColabUrl = useCallback((newUrl) => {
+    const clean = (newUrl || '').trim().replace(/\/+$/, '');
+    setColabUrlState(clean);
+    if (clean) {
+      localStorage.setItem('cm_colab_url', clean);
+      testColabConnection(clean).then(success => {
+        if (success) addToast('Connected to Google Colab Model API!', 'success');
+        else addToast('Colab URL saved, but endpoint is unreachable yet.', 'warning');
+      });
+    } else {
+      localStorage.removeItem('cm_colab_url');
+      setColabStatus('disconnected');
+      addToast('Colab URL cleared. Using dynamic local engine.', 'info');
+    }
+  }, [testColabConnection, addToast]);
+
+  // Initial connection check on mount if URL was previously saved or default
+  useEffect(() => {
+    const saved = localStorage.getItem('cm_colab_url') || 'https://tusk-animating-judiciary.ngrok-free.dev';
+    if (saved) {
+      testColabConnection(saved);
+    }
+  }, [testColabConnection]);
+
+  // ── Recommend trigger (Colab Cloud Hybrid with local fallback) ─────────────
+  const recommend = useCallback(async () => {
     if (recommendingRef.current) return;
     recommendingRef.current = true;
+    setIsRecommending(true);
+
     try {
-      const recs = computeLocalRecs();
-      if (recs.length > 0) {
-        setRecommendations(recs);
+      const targetUrl = colabUrl.trim().replace(/\/+$/, '');
+
+      // 1. If Colab URL is configured, try calling Colab endpoint
+      if (targetUrl) {
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 6000);
+          const payload = buildPayload();
+
+          const res = await fetch(`${targetUrl}/recommend`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'ngrok-skip-browser-warning': 'true'
+            },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+          });
+          clearTimeout(timeoutId);
+
+          if (res.ok) {
+            const data = await res.json();
+            if (data.recommendations && data.recommendations.length > 0) {
+              // Map returned IDs to full catalog objects
+              const mapped = data.recommendations.map(item => {
+                const catalogMovie = MOVIES.find(m => m.id === item.id || m.title.toLowerCase() === (item.title || '').toLowerCase());
+                const yearMatch = (item.title || '').match(/\((\d{4})\)/);
+                const year = yearMatch ? parseInt(yearMatch[1]) : 2023;
+                const primaryGenre = (item.genres && item.genres[0]) || 'Drama';
+
+                const GENRE_GRADIENTS = {
+                  Horror: 'linear-gradient(160deg, #450a0a, #1c0505)',
+                  Thriller: 'linear-gradient(160deg, #1e1b4b, #0f172a)',
+                  'Sci-Fi': 'linear-gradient(160deg, #0c4a6e, #022c22)',
+                  Action: 'linear-gradient(160deg, #7c2d12, #18181b)',
+                  Animation: 'linear-gradient(160deg, #701a75, #1e1b4b)',
+                  Comedy: 'linear-gradient(160deg, #854d0e, #1e1b4b)',
+                  Crime: 'linear-gradient(160deg, #27272a, #09090b)',
+                  Romance: 'linear-gradient(160deg, #831843, #2e1065)',
+                };
+
+                const movie = catalogMovie || {
+                  id: item.id,
+                  title: item.title,
+                  rating: typeof item.persona_score === 'number' ? Math.round((item.persona_score * 4 + 6) * 10) / 10 : 8.4,
+                  genres: item.genres && item.genres.length ? item.genres : ['Drama'],
+                  poster: GENRE_GRADIENTS[primaryGenre] || 'linear-gradient(160deg, #1e293b, #0f172a)',
+                  backdrop: 'linear-gradient(135deg, #111827, #030712)',
+                  description: `MovieLens title (${primaryGenre}) recommended dynamically by your Colab Surprise SVD model.`,
+                  director: 'MovieLens Catalog',
+                  duration: 115,
+                  year,
+                };
+                return {
+                  movie,
+                  score: typeof item.score === 'number' ? item.score : 0.85,
+                  reason: item.reason || 'Colab Persona + Mood Match',
+                  personaScore: item.persona_score,
+                  moodScore: item.mood_score,
+                };
+              });
+
+              setRecommendations(mapped);
+              setRecSource('colab');
+              if (data.weights) setColabWeights(data.weights);
+              setColabStatus('connected');
+              setShowRecPanel(true);
+              return;
+            }
+          }
+        } catch (colabErr) {
+          console.warn('Colab API error or timeout, falling back to local engine:', colabErr);
+          setColabStatus('error');
+          addToast('Colab unreachable — using local dynamic engine', 'warning');
+        }
+      }
+
+      // 2. Fallback to smart local dynamic scoring
+      const localRecs = computeLocalRecs();
+      if (localRecs.length > 0) {
+        setRecommendations(localRecs);
+        setRecSource('local');
         setShowRecPanel(true);
       }
     } finally {
       recommendingRef.current = false;
+      setIsRecommending(false);
     }
-  }, [computeLocalRecs]);
+  }, [colabUrl, buildPayload, computeLocalRecs, addToast]);
 
   // ── Periodic recommendation trigger (every 15s if enough signals) ────────
   useEffect(() => {
@@ -283,13 +437,6 @@ export function MovieProvider({ children }) {
   const isInWatchlist = useCallback((movieId) =>
     watchlist.some(m => m.id === movieId), [watchlist]);
 
-  // ── Toast helpers ─────────────────────────────────────────────────────────
-  const addToast = useCallback((message, type = 'info') => {
-    const id = Date.now();
-    setToasts(prev => [...prev, { id, message, type }]);
-    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 3000);
-  }, []);
-
   const value = useMemo(() => ({
     // User
     userId, setUserId,
@@ -298,8 +445,10 @@ export function MovieProvider({ children }) {
     // Tracker
     tracker, track, recentlyChanged,
     // Recommendations
-    recommendations, showRecPanel, setShowRecPanel, recommend,
-    // Payload builder (for when AI service is ready)
+    recommendations, showRecPanel, setShowRecPanel, recommend, isRecommending,
+    // Colab Integration
+    colabUrl, saveColabUrl, colabStatus, testColabConnection, recSource, colabWeights,
+    // Payload builder (for AI service / debug)
     buildPayload,
     // UI state
     toasts, addToast,
@@ -307,8 +456,9 @@ export function MovieProvider({ children }) {
     // Movies
     allMovies: MOVIES,
   }), [
-    userId, watchlist, tracker, recommendations, showRecPanel,
+    userId, watchlist, tracker, recommendations, showRecPanel, isRecommending,
     toasts, debugOpen, recentlyChanged,
+    colabUrl, saveColabUrl, colabStatus, testColabConnection, recSource, colabWeights,
     addToWatchlist, removeFromWatchlist, isInWatchlist,
     track, recommend, buildPayload, addToast,
   ]);

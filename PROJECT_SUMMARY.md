@@ -168,37 +168,23 @@ The function `buildPayload()` formats an exact, normalized JSON payload ready fo
 
 ---
 
-## 🚀 6. How to Connect Your Google Colab Model
+## 🚀 6. Google Colab Cloud Model Integration (Active)
 
-When your Colab model (e.g., Matrix Factorization, Two-Tower Neural Net, or Sequence-based RNN/Transformer) is ready:
+The Google Colab live integration is fully implemented with **Dynamic Mood Swings Hybrid Re-Ranking**:
 
-1. **Deploy Colab as an API**:
-   - Use `FastAPI` inside Colab with `pyngrok` or `localtunnel` to expose a public HTTPS URL:
-     ```python
-     from fastapi import FastAPI
-     from pyngrok import ngrok
-     import uvicorn
+### The "Mood Swings" Problem & Solution
+- **The Problem**: A user may have a long-term profile / persona (e.g. loves Dramas and Sci-Fi), but today is having a *mood swing* and searching for Horror/Thriller movies. A model purely relying on `user_id` would fail to react to this immediate mood.
+- **The Solution**: 
+  1. The Colab trained model predicts candidate affinities based on `user_id` ($S_{\text{persona}}$).
+  2. The server extracts real-time session signals ($S_{\text{mood}}$) from genre pills clicked, active search terms, and dwell times.
+  3. The candidates are dynamically fused and re-ranked:
+     $$\text{FinalScore} = \alpha \cdot S_{\text{persona}} + \beta \cdot S_{\text{mood}}$$
+     where $\beta$ automatically increases from $0.15 \to 0.60$ as session interaction velocity rises!
 
-     app = FastAPI()
-
-     @app.post("/recommend")
-     def predict(payload: dict):
-         user_id = payload.get("user_id")
-         behavior = payload.get("behavior")
-         # Run model inference combining user_id + session features
-         return {"recommendations": [...]}
-     ```
-2. **Hook into `MovieContext.jsx`**:
-   - In `MovieContext.jsx`, replace `computeLocalRecs()` inside `recommend()` with a `fetch()` call:
-     ```javascript
-     const res = await fetch("https://<YOUR-COLAB-TUNNEL>.ngrok-free.app/recommend", {
-       method: "POST",
-       headers: { "Content-Type": "application/json" },
-       body: JSON.stringify(buildPayload()),
-     });
-     const data = await res.json();
-     setRecommendations(data.recommendations);
-     ```
+### Files Created for Colab Bridge:
+1. **[`backend/colab_server.py`](file:///d:/Programming/Program/7th%20Sem%20Project/Recommender_System/backend/colab_server.py)**: Ready-to-run FastAPI + pyngrok script with CORS support, health check, and dynamic mood scoring.
+2. **[`backend/README_COLAB.md`](file:///d:/Programming/Program/7th%20Sem%20Project/Recommender_System/backend/README_COLAB.md)**: 3-step setup guide for Google Colab.
+3. **Frontend Colab Modal & Dashboard Badge**: In `Navbar.jsx` and `Dashboard.jsx`, you can paste your ngrok URL, ping `/health`, and view live Persona vs Mood weights.
 
 ---
 
