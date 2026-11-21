@@ -4,6 +4,7 @@ import MOVIES, { searchMovies, getSimilar, getByGenre } from '../data/movies';
 const MovieContext = createContext(null);
 
 // ── Constants ─────────────────────────────────────────────────────────────────
+const DEFAULT_COLAB_URL = (import.meta.env.VITE_COLAB_URL || '').trim().replace(/\/+$/, '');
 const PREDICT_INTERVAL_MS = 15_000;  // poll every 15s (mirrors Grid4ge)
 const MIN_EVENTS_TO_RECOMMEND = 3;   // minimum interactions before firing
 
@@ -24,6 +25,7 @@ const DEFAULT_TRACKER = {
   // Engagement signals
   avg_hover_time_ms: 0,
   hover_times_raw: [],
+  hovered_movie_ids: [],
   watchlist_adds: 0,
   watchlist_removes: 0,
 
@@ -60,7 +62,13 @@ export function MovieProvider({ children }) {
   const [recentlyChanged, setRecentlyChanged] = useState({});
 
   // ── Colab Cloud Integration State ──────────────────────────────────────────
-  const [colabUrl, setColabUrlState]      = useState(() => localStorage.getItem('cm_colab_url') || 'https://tusk-animating-judiciary.ngrok-free.dev');
+  const [colabUrl, setColabUrlState]      = useState(() => {
+    const saved = localStorage.getItem('cm_colab_url');
+    if (saved && !saved.includes('tusk-animating-judiciary')) {
+      return saved;
+    }
+    return DEFAULT_COLAB_URL;
+  });
   const [colabStatus, setColabStatus]     = useState('disconnected'); // 'disconnected' | 'connecting' | 'connected' | 'error'
   const [recSource, setRecSource]         = useState('local'); // 'local' | 'colab'
   const [colabWeights, setColabWeights]   = useState({ persona: 0.5, session_mood: 0.5 });
@@ -70,8 +78,11 @@ export function MovieProvider({ children }) {
   const trackerRef   = useRef({ ...DEFAULT_TRACKER });
   const startRef     = useRef(Date.now());
   const eventCount   = useRef(0);
-  const recommendingRef = useRef(false);
+  const activeAbortControllerRef = useRef(null);
   const hoverStartRef = useRef({});   // movieId → timestamp
+  const dynamicCatalogRef = useRef({}); // movieId → dynamic movie object
+  const recommendRef = useRef(null);
+  const debounceRecTimer = useRef(null);
 
   // ── Internal tracker update ─────────────────────────────────────────────
   const _update = useCallback((updates) => {
@@ -95,6 +106,18 @@ export function MovieProvider({ children }) {
 
     setTracker({ ...merged });
     eventCount.current++;
+
+    // Responsive Auto-Recommend Debounce:
+    // Once user has performed an interaction (hover dwell/click), automatically refresh recommendations
+    // 350ms after user pauses cursor to make the recommendation panel adapt smoothly in real-time!
+    if (eventCount.current >= 1) {
+      if (debounceRecTimer.current) clearTimeout(debounceRecTimer.current);
+      debounceRecTimer.current = setTimeout(() => {
+        if (recommendRef.current) {
+          recommendRef.current();
+        }
+      }, 350);
+    }
   }, []);
 
   // ── Public track() API (mirrors Grid4ge's track()) ──────────────────────
@@ -105,6 +128,20 @@ export function MovieProvider({ children }) {
         hoverStartRef.current[value] = Date.now();
         break;
 
+      case 'movie_hover_dwell': {
+        const numId = Number(value);
+        const hoveredMovie = MOVIES.find(m => m.id === numId);
+        const movieGenres = (hoveredMovie && hoveredMovie.genres) ? hoveredMovie.genres : [];
+        const hoveredIds = [numId, ...(t.hovered_movie_ids || []).filter(id => id !== numId)].slice(0, 8);
+        const remainingGenres = (t.preferred_genres_session || []).filter(g => !movieGenres.includes(g));
+        const updatedGenres = [...movieGenres, ...remainingGenres].slice(0, 6);
+        _update({
+          hovered_movie_ids: hoveredIds,
+          preferred_genres_session: updatedGenres,
+        });
+        break;
+      }
+
       case 'movie_hover_end': {
         const start = hoverStartRef.current[value];
         if (!start) break;
@@ -112,7 +149,22 @@ export function MovieProvider({ children }) {
         delete hoverStartRef.current[value];
         const raw = [...t.hover_times_raw, ms];
         const avg = Math.round(raw.reduce((a, b) => a + b, 0) / raw.length);
-        _update({ hover_times_raw: raw, avg_hover_time_ms: avg });
+        
+        const numId = Number(value);
+        const hoveredMovie = MOVIES.find(m => m.id === numId);
+        const movieGenres = (hoveredMovie && hoveredMovie.genres) ? hoveredMovie.genres : [];
+        const hoveredIds = [numId, ...(t.hovered_movie_ids || []).filter(id => id !== numId)].slice(0, 8);
+        const remainingGenres = (t.preferred_genres_session || []).filter(g => !movieGenres.includes(g));
+        const updatedGenres = (ms >= 250 && movieGenres.length)
+          ? [...movieGenres, ...remainingGenres].slice(0, 6)
+          : t.preferred_genres_session;
+
+        _update({
+          hover_times_raw: raw,
+          avg_hover_time_ms: avg,
+          hovered_movie_ids: hoveredIds,
+          preferred_genres_session: updatedGenres,
+        });
         break;
       }
 
@@ -123,9 +175,13 @@ export function MovieProvider({ children }) {
 
       case 'genre_click': {
         const clicks = [...t.genre_clicks, value];
-        const unique = [...new Set(clicks)];
-        _update({ genre_clicks: clicks, preferred_genres_session: unique,
-                  current_genre_filter: value });
+        // Move clicked genre to index 0 so it immediately takes highest priority
+        const unique = [value, ...t.preferred_genres_session.filter(g => g.toLowerCase() !== value.toLowerCase())].slice(0, 6);
+        _update({
+          genre_clicks: clicks,
+          preferred_genres_session: unique,
+          current_genre_filter: value
+        });
         break;
       }
 
@@ -191,6 +247,7 @@ export function MovieProvider({ children }) {
         trailer_watches: t.trailer_watches,
         watchlist_adds: t.watchlist_adds,
         avg_hover_time_ms: t.avg_hover_time_ms,
+        hovered_movie_ids: t.hovered_movie_ids || [],
         scroll_depth_avg: t.scroll_depth_avg,
         session_duration_sec: t.session_duration_sec,
         watchlist_size: watchlist.length,
@@ -210,41 +267,77 @@ export function MovieProvider({ children }) {
     };
   }, [userId, watchlist]);
 
-  // ── Smart local recommendations (Phase 1 — no backend yet) ──────────────
-  const computeLocalRecs = useCallback(() => {
+  // ── Smart local recommendations (High quality dynamic scoring) ─────────────
+  const computeLocalRecs = useCallback((overrideGenre) => {
     const t = trackerRef.current;
-    if (!t.preferred_genres_session.length && !t.search_queries.length && watchlist.length === 0) {
+    const activeGenre = overrideGenre || t.current_genre_filter || t.preferred_genres_session[0];
+    const genreSet = activeGenre
+      ? [activeGenre, ...(t.preferred_genres_session || []).filter(g => g.toLowerCase() !== activeGenre.toLowerCase())].slice(0, 6)
+      : (t.preferred_genres_session || []);
+
+    const wIds = new Set(watchlist.map(m => m.id));
+
+    if (!genreSet.length && !t.search_queries.length && watchlist.length === 0) {
       // Cold start: return top-rated excluding watchlist
-      const wIds = new Set(watchlist.map(m => m.id));
       return MOVIES
         .filter(m => !wIds.has(m.id))
         .sort((a, b) => b.rating - a.rating)
         .slice(0, 6)
-        .map(m => ({ movie: m, score: m.rating / 10, reason: 'Top rated · Popular pick' }));
+        .map(m => ({
+          movie: m,
+          score: m.rating / 10,
+          reason: 'Top rated · Popular pick',
+          personaScore: m.rating / 10,
+          moodScore: 0.5,
+        }));
     }
 
-    const wIds = new Set(watchlist.map(m => m.id));
-    const genreSet = t.preferred_genres_session;
+    const primaryGenre = genreSet[0] ? genreSet[0].toLowerCase() : null;
 
     return MOVIES
       .filter(m => !wIds.has(m.id))
       .map(m => {
-        const genreMatch = m.genres.filter(g => genreSet.includes(g)).length;
+        const mGenresLower = (m.genres || []).map(g => g.toLowerCase());
+        const hasPrimary = primaryGenre && mGenresLower.includes(primaryGenre);
+        const secondaryMatches = mGenresLower.filter(g => genreSet.slice(1).map(x => x.toLowerCase()).includes(g)).length;
         const searchMatch = t.search_queries.some(q =>
           m.title.toLowerCase().includes(q.toLowerCase()) ||
           m.director.toLowerCase().includes(q.toLowerCase())
         ) ? 1 : 0;
-        const score = (genreMatch * 0.6 + searchMatch * 0.3 + (m.rating / 10) * 0.1);
+
+        let score = 0;
+        if (primaryGenre) {
+          // Strict focus: matching the active primary genre receives heavy priority
+          if (hasPrimary) {
+            score = 1.8 + secondaryMatches * 0.3 + searchMatch * 0.5 + (m.rating / 10) * 0.4;
+          } else {
+            // Non-matching movies are demoted so they don't drown out the active focus
+            score = secondaryMatches * 0.15 + searchMatch * 0.4 + (m.rating / 10) * 0.05;
+          }
+        } else {
+          const totalMatches = mGenresLower.filter(g => genreSet.map(x => x.toLowerCase()).includes(g)).length;
+          score = totalMatches * 0.6 + searchMatch * 0.4 + (m.rating / 10) * 0.2;
+        }
+
         const reasons = [];
-        if (genreMatch > 0) reasons.push(`Matches ${m.genres.filter(g => genreSet.includes(g)).join(', ')}`);
+        if (hasPrimary) {
+          const capPrimary = primaryGenre.charAt(0).toUpperCase() + primaryGenre.slice(1);
+          reasons.push(`Current ${capPrimary} mood`);
+        } else if (secondaryMatches > 0) {
+          reasons.push(`Matches ${m.genres.filter(g => genreSet.includes(g)).join(', ')}`);
+        }
         if (searchMatch) reasons.push('Matches your search');
+        if (!reasons.length) reasons.push('Top pick for your session');
+
         return {
           movie: m,
-          score: Math.min(score / 2.5, 1),
-          reason: reasons.length ? reasons.join(' · ') : 'Based on your session',
+          score: Math.min(score / 2.5, 0.99),
+          reason: reasons.join(' · '),
+          personaScore: m.rating / 10,
+          moodScore: hasPrimary ? 0.9 : 0.4,
         };
       })
-      .filter(x => x.score > 0.05)
+      .filter(x => x.score > 0.1)
       .sort((a, b) => b.score - a.score)
       .slice(0, 6);
   }, [watchlist]);
@@ -298,29 +391,52 @@ export function MovieProvider({ children }) {
     }
   }, [testColabConnection, addToast]);
 
-  // Initial connection check on mount if URL was previously saved or default
+  // Initial connection check on mount if URL was previously saved or configured
   useEffect(() => {
-    const saved = localStorage.getItem('cm_colab_url') || 'https://tusk-animating-judiciary.ngrok-free.dev';
-    if (saved) {
-      testColabConnection(saved);
+    const saved = localStorage.getItem('cm_colab_url');
+    const urlToUse = (saved && !saved.includes('tusk-animating-judiciary')) ? saved : DEFAULT_COLAB_URL;
+    if (urlToUse) {
+      testColabConnection(urlToUse);
     }
   }, [testColabConnection]);
 
   // ── Recommend trigger (Colab Cloud Hybrid with local fallback) ─────────────
-  const recommend = useCallback(async () => {
-    if (recommendingRef.current) return;
-    recommendingRef.current = true;
+  const recommend = useCallback(async (options = {}) => {
+    // If a request is already running, abort it so the newest user intent executes immediately
+    if (activeAbortControllerRef.current) {
+      activeAbortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    activeAbortControllerRef.current = controller;
     setIsRecommending(true);
 
     try {
       const targetUrl = colabUrl.trim().replace(/\/+$/, '');
+      const basePayload = buildPayload();
+
+      // Incorporate any explicit option overrides (e.g. from an immediate genre click)
+      const activeGenreFilter = options.genre || basePayload.context.current_genre_filter;
+      const payload = {
+        ...basePayload,
+        context: {
+          ...basePayload.context,
+          current_genre_filter: activeGenreFilter,
+        },
+        behavior: {
+          ...basePayload.behavior,
+          preferred_genres_session: activeGenreFilter
+            ? [activeGenreFilter, ...(basePayload.behavior.preferred_genres_session || []).filter(g => g.toLowerCase() !== activeGenreFilter.toLowerCase())].slice(0, 6)
+            : basePayload.behavior.preferred_genres_session,
+          genre_clicks: options.genre
+            ? [...(basePayload.behavior.genre_clicks || []), options.genre]
+            : basePayload.behavior.genre_clicks,
+        }
+      };
 
       // 1. If Colab URL is configured, try calling Colab endpoint
       if (targetUrl) {
         try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 6000);
-          const payload = buildPayload();
+          const timeoutId = setTimeout(() => controller.abort(), 5000);
 
           const res = await fetch(`${targetUrl}/recommend`, {
             method: 'POST',
@@ -336,9 +452,17 @@ export function MovieProvider({ children }) {
           if (res.ok) {
             const data = await res.json();
             if (data.recommendations && data.recommendations.length > 0) {
-              // Map returned IDs to full catalog objects
+              // Map returned IDs to full catalog objects with accurate matching
               const mapped = data.recommendations.map(item => {
-                const catalogMovie = MOVIES.find(m => m.id === item.id || m.title.toLowerCase() === (item.title || '').toLowerCase());
+                const cleanItemTitle = (item.title || '').replace(/\s*\(\d{4}\)\s*$/, '').trim().toLowerCase();
+                
+                // 1. Exact ID match (aligned with catalog ID)
+                let catalogMovie = MOVIES.find(m => m.id === item.id);
+                // 2. Normalized title match
+                if (!catalogMovie) {
+                  catalogMovie = MOVIES.find(m => m.title.replace(/\s*\(\d{4}\)\s*$/, '').trim().toLowerCase() === cleanItemTitle);
+                }
+
                 const yearMatch = (item.title || '').match(/\((\d{4})\)/);
                 const year = yearMatch ? parseInt(yearMatch[1]) : 2023;
                 const primaryGenre = (item.genres && item.genres[0]) || 'Drama';
@@ -361,17 +485,24 @@ export function MovieProvider({ children }) {
                   genres: item.genres && item.genres.length ? item.genres : ['Drama'],
                   poster: GENRE_GRADIENTS[primaryGenre] || 'linear-gradient(160deg, #1e293b, #0f172a)',
                   backdrop: 'linear-gradient(135deg, #111827, #030712)',
-                  description: `MovieLens title (${primaryGenre}) recommended dynamically by your Colab Surprise SVD model.`,
-                  director: 'MovieLens Catalog',
+                  description: item.evidence_quote || `Title (${primaryGenre}) recommended dynamically by CineMatch Multi-Retriever Ensemble (ALS + EASE + RRF).`,
+                  director: 'CineMatch Ensemble Pick',
                   duration: 115,
                   year,
                 };
+
+                // Register dynamically so MovieDetail can always render it
+                dynamicCatalogRef.current[movie.id] = movie;
+
                 return {
                   movie,
                   score: typeof item.score === 'number' ? item.score : 0.85,
                   reason: item.reason || 'Colab Persona + Mood Match',
-                  personaScore: item.persona_score,
-                  moodScore: item.mood_score,
+                  personaScore: item.persona_score ?? 0.5,
+                  moodScore: item.mood_score ?? 0.5,
+                  aspectScores: item.aspect_scores || {},
+                  evidenceQuote: item.evidence_quote || '',
+                  citations: item.citations || [],
                 };
               });
 
@@ -384,6 +515,7 @@ export function MovieProvider({ children }) {
             }
           }
         } catch (colabErr) {
+          if (colabErr.name === 'AbortError') return;
           console.warn('Colab API error or timeout, falling back to local engine:', colabErr);
           setColabStatus('error');
           addToast('Colab unreachable — using local dynamic engine', 'warning');
@@ -391,17 +523,20 @@ export function MovieProvider({ children }) {
       }
 
       // 2. Fallback to smart local dynamic scoring
-      const localRecs = computeLocalRecs();
+      const localRecs = computeLocalRecs(options.genre);
       if (localRecs.length > 0) {
         setRecommendations(localRecs);
         setRecSource('local');
         setShowRecPanel(true);
       }
     } finally {
-      recommendingRef.current = false;
       setIsRecommending(false);
     }
   }, [colabUrl, buildPayload, computeLocalRecs, addToast]);
+
+  useEffect(() => {
+    recommendRef.current = recommend;
+  }, [recommend]);
 
   // ── Periodic recommendation trigger (every 15s if enough signals) ────────
   useEffect(() => {
@@ -437,6 +572,20 @@ export function MovieProvider({ children }) {
   const isInWatchlist = useCallback((movieId) =>
     watchlist.some(m => m.id === movieId), [watchlist]);
 
+  // ── Unified Movie Resolver (static + dynamic catalog) ─────────────────────
+  const getMovie = useCallback((movieId) => {
+    const numId = Number(movieId);
+    if (!numId) return null;
+    const staticMatch = MOVIES.find(m => m.id === numId);
+    if (staticMatch) return staticMatch;
+    if (dynamicCatalogRef.current && dynamicCatalogRef.current[numId]) return dynamicCatalogRef.current[numId];
+    const recMatch = recommendations.find(r => r.movie && r.movie.id === numId);
+    if (recMatch) return recMatch.movie;
+    const wlMatch = watchlist.find(m => m.id === numId);
+    if (wlMatch) return wlMatch;
+    return null;
+  }, [recommendations, watchlist]);
+
   const value = useMemo(() => ({
     // User
     userId, setUserId,
@@ -455,12 +604,13 @@ export function MovieProvider({ children }) {
     debugOpen, setDebugOpen,
     // Movies
     allMovies: MOVIES,
+    getMovie,
   }), [
     userId, watchlist, tracker, recommendations, showRecPanel, isRecommending,
     toasts, debugOpen, recentlyChanged,
     colabUrl, saveColabUrl, colabStatus, testColabConnection, recSource, colabWeights,
     addToWatchlist, removeFromWatchlist, isInWatchlist,
-    track, recommend, buildPayload, addToast,
+    track, recommend, buildPayload, addToast, getMovie,
   ]);
 
   return <MovieContext.Provider value={value}>{children}</MovieContext.Provider>;

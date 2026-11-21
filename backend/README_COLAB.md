@@ -1,58 +1,156 @@
-# 🚀 Colab Integration Guide for Your MovieLens Model
+# 🚀 CineMatch Research Pipeline Colab Integration Guide
 
-Your trained model is a **Surprise SVD + Weighted Genre & Tag Hybrid Recommender** trained on MovieLens!
-
-We have tailored [`backend/colab_server.py`](file:///d:/Programming/Program/7th%20Sem%20Project/Recommender_System/backend/colab_server.py) to directly use your exact notebook variables:
-- `model_v2` (Trained Surprise SVD model)
-- `train_ratings_v2` (Per-user train split)
-- `movies` & `tags` (MovieLens dataset DataFrames)
-- `get_weighted_genre_preferences_2` & `calculate_genre_score_2`
-- `get_user_tag_preferences_2` & `calculate_tag_score_2`
+This guide details how to run the production backend server for **CineMatch** directly from the Google Colab research notebook ([`notebooks/pipeline_full_research.ipynb`](file:///Users/krishnakaushal/Desktop/btech-project/notebooks/pipeline_full_research.ipynb)) and connect it to your local React web application.
 
 ---
 
-## ⚡ How to Run It in Your Colab Notebook (2 Minutes)
+## 🏛️ 1. The 5-Stage Production Architecture
 
-### Step 1: Install Serving Libraries
-In a new cell right below your trained model in Colab, run:
+The backend serves the artifacts produced by the research pipeline:
+1. **Stage 1 (Sequence Integrity & Seen Masking):** 5-core filtered Amazon & MovieLens interactions with strict temporal splits.
+2. **Stage 2 (Aspect Extraction & Sentiment Mining):** Aspect polarities (`item_aspect_profiles.parquet`) across cinematic facets (*acting*, *cinematography*, *plot*, *pacing*, etc.) with VADER and Transformer ABSA.
+3. **Stage 3 (Multi-Retriever Ensemble):** Implicit ALS, EASE linear autoencoders, and ItemKNN fused via **Reciprocal Rank Fusion (RRF)** stored in `candidate_pool.npz`.
+4. **Stage 4 (Review Evidence Store & Grounded RAG):** Verifiable sentence-level quotes indexed in `item_aspect_evidence.parquet` with permanent citation IDs (`[part-0001.parquet:42]`).
+5. **Stage 5 & Critic Agent (Production Serving & Fact-Checking):** High-throughput FastAPI serving ([`backend/colab_launcher.py`](file:///Users/krishnakaushal/Desktop/btech-project/backend/colab_launcher.py)) with real-time **Mood Swings** session re-ranking and two-tier **Critic Agent** verification.
+
+---
+
+## 📦 2. Model Bundle Components (`backend/model_bundle/`)
+
+| File | Purpose | Size / Rows |
+| :--- | :--- | :--- |
+| `meta_items.parquet` | Canonical catalog metadata (`movieId`, `title`, `genres`) | 9,742 titles |
+| `candidate_pool.npz` | Precomputed multi-retriever candidate pool (`eval_users`, `candidate_pool`) | RRF top candidates |
+| `item_aspect_profiles.parquet` | Aspect-level sentiment polarity and praise ratios | 1,200 aspect rows |
+| `user_aspect_profiles.parquet` | User-level discussion salience and aspect affinities | 400 user rows |
+| `item_aspect_evidence.parquet` | Indexed review sentences with structural citation IDs | 900 verified quotes |
+| `recommendation_explanations.jsonl` | Pre-generated, grounded LLM explanations | Precomputed cache |
+
+---
+
+## ⚡ 3. How to Launch in Google Colab (Cells 126–131)
+
+### Step 1: Install Serving Dependencies (Cell 126 & 127)
 ```python
-!pip install -q fastapi uvicorn pyngrok nest_asyncio pydantic
+!pip install -q fastapi "uvicorn[standard]" pyngrok pandas pyarrow "numpy<2"
 ```
 
-### Step 2: Set Your ngrok Authtoken
-Get your free token from [ngrok Dashboard](https://dashboard.ngrok.com/get-started/your-authtoken) (takes 30 seconds to sign up):
+### Step 2: Set ngrok Auth Token (Cell 128)
+Get your token from the [ngrok Dashboard](https://dashboard.ngrok.com/get-started/your-authtoken).
+
+You can store it securely in Colab's left sidebar (🔑 **Secrets**) under `NGROK_AUTHTOKEN`, or enter it interactively:
 ```python
-from pyngrok import ngrok
-ngrok.set_auth_token("YOUR_NGROK_AUTHTOKEN_HERE")
+import os, getpass
+try:
+    from google.colab import userdata
+    token = userdata.get("NGROK_AUTHTOKEN") or userdata.get("NGROK_AUTH_TOKEN")
+except Exception:
+    token = None
+
+if not token:
+    token = os.getenv("NGROK_AUTHTOKEN") or os.getenv("NGROK_AUTH_TOKEN")
+if not token:
+    token = getpass.getpass("Enter your ngrok auth token: ")
+
+os.environ["NGROK_AUTHTOKEN"] = token
+os.environ["NGROK_AUTH_TOKEN"] = token
 ```
 
-### Step 3: Paste and Run `colab_server.py`
-Copy the contents of [`backend/colab_server.py`](file:///d:/Programming/Program/7th%20Sem%20Project/Recommender_System/backend/colab_server.py) into the next cell and run it!
-
-It will print:
+### Step 3: Run the Production Server (Cell 131)
+```python
+%cd /content
+!python backend/colab_launcher.py --bundle /content/backend/model_bundle --ngrok
 ```
+
+The server prints:
+```text
 ======================================================================
-🚀 CineMatch Colab Server is LIVE!
+🎬 CineMatch Production Model Server Launching...
+📦 Model Bundle Path: /content/backend/model_bundle
+======================================================================
+  ✓ Loaded metadata: 9742 items
+  ✓ Loaded item aspect profiles: 1200 rows
+  ✓ Loaded user aspect profiles: 400 rows
+  ✓ Loaded review evidence store
+  ✓ Loaded multi-retriever candidate pool
+  ✓ Loaded precomputed explanations
+
+======================================================================
+🚀 CineMatch Colab Production Server is LIVE!
 👉 Public API URL: https://xxxx-xx-xx.ngrok-free.app
 👉 Health Check:  https://xxxx-xx-xx.ngrok-free.app/health
 ======================================================================
 ```
 
-### Step 4: Connect in CineMatch Frontend
-1. Open CineMatch: **`http://localhost:5173`**
-2. In the top navbar, click **Connect Colab** (or go to **Dashboard**).
-3. Paste the URL (`https://xxxx-xx-xx.ngrok-free.app`).
-4. Click **Save & Connect**!
+---
+
+## 🌐 4. Connecting in the CineMatch Frontend
+
+1. Start your local frontend:
+   ```bash
+   cd frontend
+   npm run dev
+   ```
+2. Open the app: **`http://localhost:5173`**
+3. In the top navbar, click **Connect Colab** (or navigate to **Dashboard**).
+4. Paste the public ngrok URL (`https://xxxx-xx-xx.ngrok-free.app`).
+5. Click **Save & Connect**. The indicator turns green (**Colab AI Active**).
 
 ---
 
-## 🧠 How the "Mood Swings" Re-Ranking Works
-1. **User Persona (Long-Term)**:
-   - SVD score ($40\%$) + Historical Genre affinity ($30\%$) + Tag affinity ($30\%$).
-2. **Dynamic Session Signals (Short-Term Mood Swings)**:
-   - Live genre pills clicked (e.g. user suddenly exploring Horror & Thriller).
-   - Live searches made (e.g. "Shining", "Batman").
-3. **Adaptive Fusion**:
-   - If the user shows real-time mood swings, the model dynamically shifts weights:
-     $$\text{FinalScore} = 0.45 \times \text{Persona} + 0.55 \times \text{Session Mood}$$
-   - And excludes any movies already on the user's Watchlist!
+## 📡 5. Available API Endpoints
+
+### `GET /health`
+Verifies server health and bundle loading status.
+```json
+{
+  "status": "healthy",
+  "service": "CineMatch Colab Model Server",
+  "bundle_loaded": true,
+  "meta_items_count": 9742,
+  "precomputed_explanations": 20
+}
+```
+
+### `POST /recommend`
+Evaluates multi-model candidate pool and dynamically re-ranks candidates using real-time session telemetry.
+- **Request Body:**
+  ```json
+  {
+    "user_id": 1,
+    "behavior": {
+      "preferred_genres_session": ["Action", "Sci-Fi"],
+      "search_queries": ["Batman"],
+      "watchlist_movie_ids": [10, 42]
+    }
+  }
+  ```
+- **Response:**
+  Returns top-8 scored candidates with persona score, session mood score, aspect scores, reasons, and review evidence quotes.
+
+### `POST /explain`
+Returns on-demand grounded explanation with verifiable structural citations.
+- **Request Body:** `{"movie_id": 6, "movie_title": "Heat"}`
+- **Response:** Grounded text with citation IDs and `structural_citations_valid: true`.
+
+### `POST /verify`
+Invokes the **Critic Agent** (`critic_agent.pipeline_bridge.ExplanationVerifier`) to decompose claims into atomic statements, check NLI factual grounding against review evidence, and ensure zero hallucinations.
+- **Request Body:**
+  ```json
+  {
+    "movie_id": 6,
+    "movie_title": "Heat",
+    "explanation": "Recommended for its praised cinematography: \"Visually stunning camera work and mesmerizing lighting elevate every single scene.\" [part-0001.parquet:60]"
+  }
+  ```
+- **Response:**
+  Full critique report with `is_valid`, `faithfulness_score`, `verdict: "ACCEPTED"`, and breakdown of each atomic claim.
+
+---
+
+## 💻 6. Running Locally (Without Colab)
+
+You can run the exact same production server locally using the local bundle:
+```bash
+python backend/colab_launcher.py --bundle backend/model_bundle --port 8000
+```

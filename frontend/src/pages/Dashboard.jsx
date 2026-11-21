@@ -130,7 +130,7 @@ export default function Dashboard() {
         }}>
           <StatCard icon={Clock}        label="Session Duration"    value={`${tracker.session_duration_sec}s`} />
           <StatCard icon={Activity}     label="Movies Viewed"       value={tracker.movies_viewed_this_session} accent />
-          <StatCard icon={MousePointer} label="Avg Hover Time"      value={`${tracker.avg_hover_time_ms}ms`} />
+          <StatCard icon={MousePointer} label="Hovered / Avg Time"  value={`${(tracker.hovered_movie_ids || []).length} (${tracker.avg_hover_time_ms}ms)`} />
           <StatCard icon={Search}       label="Searches"            value={tracker.search_count} />
           <StatCard icon={BookMarked}   label="Watchlist"           value={watchlist.length} accent />
           <StatCard icon={TrendingUp}   label="Recommendations"     value={recommendations.length} accent />
@@ -149,7 +149,7 @@ export default function Dashboard() {
             </div>
             {tracker.preferred_genres_session.length === 0 ? (
               <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                No genre signals yet. Browse movies and click genre tags.
+                No genre signals yet. Browse movies, hover over movie cards, or click genre tags to trigger mood adaptation.
               </div>
             ) : (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>

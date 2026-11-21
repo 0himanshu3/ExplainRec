@@ -8,6 +8,7 @@ const DISPLAY_KEYS = [
   ['movies_viewed_this_session','Movies viewed'],
   ['movie_detail_opens',        'Detail page opens'],
   ['trailer_watches',           'Trailer watches'],
+  ['hovered_movie_ids',         'Hovered movie IDs'],
   ['avg_hover_time_ms',         'Avg hover time (ms)'],
   ['scroll_depth_avg',          'Avg scroll depth'],
   ['genre_clicks',              'Genre clicks'],

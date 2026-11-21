@@ -75,7 +75,7 @@ export default function RecommendationPanel() {
 
       {/* Recommendations list */}
       <div className="rec-panel-body">
-        {recommendations.map(({ movie, score, reason }, i) => (
+        {recommendations.map(({ movie, score, reason, aspectScores, evidenceQuote, citations }, i) => (
           <div
             key={movie.id}
             className="rec-item"
@@ -91,6 +91,54 @@ export default function RecommendationPanel() {
             <div className="rec-item-info">
               <div className="rec-item-title">{movie.title}</div>
               <div className="rec-item-reason">{reason}</div>
+
+              {/* Review Evidence Quote & Citation */}
+              {evidenceQuote && (() => {
+                const cleanQuote = evidenceQuote
+                  .replace(/^Recommended for its praised [a-z]+:\s*"?/i, '')
+                  .replace(/"?\s*\[[a-zA-Z0-9_\-\.]+\.parquet:\d+\]\.?$/, '')
+                  .replace(/^["']|["']$/g, '')
+                  .trim();
+                return (
+                  <div style={{
+                    fontSize: '0.68rem',
+                    fontStyle: 'italic',
+                    color: 'var(--text-secondary)',
+                    background: 'rgba(255,255,255,0.04)',
+                    padding: '4px 7px',
+                    borderRadius: 4,
+                    marginTop: 4,
+                    lineHeight: 1.35
+                  }}>
+                    "{cleanQuote.length > 90 ? cleanQuote.slice(0, 90) + '...' : cleanQuote}"
+                    {citations && citations.length > 0 && (
+                      <span style={{ color: 'var(--accent)', marginLeft: 5, fontStyle: 'normal', fontSize: '0.62rem', fontWeight: 600 }}>
+                        [{citations[0]}]
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Aspect Badges */}
+              {aspectScores && Object.keys(aspectScores).length > 0 && (
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
+                  {Object.entries(aspectScores).slice(0, 3).map(([asp, val]) => (
+                    <span key={asp} style={{
+                      fontSize: '0.6rem',
+                      padding: '1px 5px',
+                      borderRadius: 999,
+                      background: 'rgba(99,102,241,0.12)',
+                      color: 'var(--accent)',
+                      border: '1px solid rgba(99,102,241,0.25)',
+                      textTransform: 'capitalize'
+                    }}>
+                      {asp} {Math.round(val * 100)}%
+                    </span>
+                  ))}
+                </div>
+              )}
+
               <div className="rec-item-score">
                 <TrendingUp size={11} />
                 {Math.round(score * 100)}% match

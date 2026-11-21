@@ -4,15 +4,21 @@ import { Play, Plus, Check, Star } from 'lucide-react';
 import { useMovies } from '../context/MovieContext';
 
 export default function MovieCard({ movie, compact = false, onClick, rank }) {
-  const { addToWatchlist, removeFromWatchlist, isInWatchlist, track } = useMovies();
+  const { addToWatchlist, removeFromWatchlist, isInWatchlist, track, recommend, setShowRecPanel, addToast } = useMovies();
   const hoverTimer = useRef(null);
   const navigate = useNavigate();
   const inWatchlist = isInWatchlist(movie.id);
 
   const handleMouseEnter = () => {
     track('movie_hover_start', movie.id);
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    // Dwell detection: if user hovers for >= 250ms, capture immediate interest signal
+    hoverTimer.current = setTimeout(() => {
+      track('movie_hover_dwell', movie.id);
+    }, 250);
   };
   const handleMouseLeave = () => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
     track('movie_hover_end', movie.id);
   };
 
@@ -81,7 +87,21 @@ export default function MovieCard({ movie, compact = false, onClick, rank }) {
         {!compact && (
           <div className="movie-card-genre-tags">
             {movie.genres.slice(0, 2).map(g => (
-              <span key={g} className="genre-tag">{g}</span>
+              <span
+                key={g}
+                className="genre-tag"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  track('genre_click', g);
+                  recommend({ genre: g });
+                  setShowRecPanel(true);
+                  addToast(`Filtered by ${g} mood`, 'info');
+                }}
+                style={{ cursor: 'pointer' }}
+                title={`Filter recommendations by ${g}`}
+              >
+                {g}
+              </span>
             ))}
           </div>
         )}

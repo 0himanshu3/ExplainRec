@@ -1,200 +1,140 @@
-# 🎬 CineMatch — Dynamic Context-Aware Movie Recommender System
+# 🎬 CineMatch — Explainable Movie Recommender & Behavioral Telemetry System
 ## Complete System Architecture & Implementation Summary
 
 ---
 
-## 📌 1. Project Overview
+## 📌 1. Project Overview & Research Continuity
 
-**CineMatch** is an intelligent, real-time movie recommendation platform designed to bridge **dynamic in-session user behavior telemetry** with **collaborative and content-based recommendation models** (developed in Google Colab).
-
-### Inspiration & Continuity with Grid4ge
-In your previous project (**Grid4ge** — E-Commerce Cart Abandonment Prediction & Intervention System), user sessions were tracked dynamically (hesitation, dwell time, cart additions, scroll patterns) to trigger timely predictive interventions. 
-
-**CineMatch adapts that exact paradigm to movie streaming and discovery**:
-- Rather than waiting for explicit ratings (which suffer from severe sparsity and cold-start latency), CineMatch tracks **implicit, dynamic micro-interactions in real time**.
-- Telemetry signals include: **hover duration on movie posters**, **trailer watch attempts**, **genre filter toggles**, **search queries**, **scroll depth**, and **watchlist events**.
-- These signals build an **AI-ready session payload** (`buildPayload()`) designed to be passed to your Google Colab / backend machine learning model for dynamic re-ranking and contextual recommendations.
+**CineMatch** is an explainable, real-time movie recommendation platform designed to bridge:
+1. **Multi-Model Candidate Retrieval** (ALS, EASE, ItemKNN) fused via **Reciprocal Rank Fusion (RRF)**.
+2. **Aspect-Level Sentiment Mining** (VADER & Transformer ABSA) across user reviews.
+3. **Retrieval-Augmented Explanations (RAG)** with strict **structural review citations** (`[file.parquet:id]`).
+4. **An LLM Critic Agent** implementing an **Actor-Critic (Reflexion) closed loop** to verify claims and eliminate hallucinations.
+5. **Real-Time In-Session Telemetry** capturing micro-interactions (hover duration, search velocity, genre pills) to dynamically adapt to **"Mood Swings"**.
 
 ---
 
-## 📂 2. Directory & File Structure
+## 🏛️ 2. The 5-Stage Research Architecture (From Colab Research Pipeline)
 
-```
-d:\Programming\Program\7th Sem Project\Recommender_System\
-│
-└── 📁 frontend/
-    ├── 📄 index.html                      # HTML5 entry with meta tags and Inter/Outfit fonts
-    ├── 📄 package.json                    # Dependencies: React 19, Lucide React, React Router 7, Vite
-    ├── 📄 vite.config.js                  # Vite bundler configuration
-    ├── 📁 public/
-    │   └── 📄 favicon.svg                 # Custom cinema reel icon
-    └── 📁 src/
-        ├── 📄 main.jsx                    # React DOM root entry
-        ├── 📄 App.jsx                     # Route architecture + Global Telemetry & Notification overlays
-        ├── 📄 index.css                   # Custom cinematic design system (glassmorphism, gradients, dark theme)
-        │
-        ├── 📁 context/
-        │   └── 📄 MovieContext.jsx        # Core State Engine: Telemetry tracker, hybrid local scorer, Colab payload builder
-        │
-        ├── 📁 hooks/
-        │   └── 📄 useWatchTracker.js      # Clean consumer hook mirroring Grid4ge's useSessionTracker
-        │
-        ├── 📁 data/
-        │   └── 📄 movies.js               # Rich MovieLens-aligned static dataset (30+ films, 15 genres, full metadata)
-        │
-        ├── 📁 components/
-        │   ├── 📄 Navbar.jsx              # Responsive header, live search modal, User ID badge & status
-        │   ├── 📄 MovieCard.jsx           # Poster card with hover timers, quick watchlist action, rating badge
-        │   ├── 📄 MovieRow.jsx            # Netflix-style horizontal sliding carousel with hover controls
-        │   ├── 📄 RecommendationPanel.jsx # Slide-out intervention drawer (mirroring Grid4ge InterventionPopup)
-        │   ├── 📄 BehaviorDebugPanel.jsx  # Floating live telemetry HUD (mirroring Grid4ge AgentThinkingPanel)
-        │   └── 📄 ToastContainer.jsx      # Non-intrusive feedback toast notifications
-        │
-        └── 📁 pages/
-            ├── 📄 Home.jsx                # Cinematic hero carousel, genre rows, User ID modal
-            ├── 📄 MovieDetail.jsx         # Full-bleed backdrop, trailer simulator, metadata, similar movies
-            ├── 📄 Browse.jsx              # Search, filter chips, rating slider, sort order
-            ├── 📄 Watchlist.jsx           # Saved titles with remove & watch triggers
-            └── 📄 Dashboard.jsx           # Real-time Telemetry Analytics, AI payload inspector, recommendation metrics
-```
+The core machine learning and explainability pipeline is organized into five scientific stages:
+
+### Stage 1: Data Preprocessing & Sequential Integrity Verification
+- **Dataset:** Amazon Movies & TV 5-Core Benchmark (ensures users and items have $\ge 5$ interactions).
+- **Temporal Split:** Strict temporal splitting ($Train \le Valid \le Test$) to prevent future leakage.
+- **Seen-Item Masks:** Guarantees that items consumed during training are never evaluated as new recommendations.
+
+### Stage 2: Aspect Extraction & Sentiment Profiling
+- **Lexicon:** Matches review sentences across key cinematic aspects: `acting`, `plot`, `cinematography`, `characters`, `pacing`, `dialogue`, `music`, `atmosphere`, `directing`.
+- **Sentiment Polarity:** Compares **VADER** and **Transformer ABSA** against a human-labelled gold set.
+- **Profiles:**
+  - `item_aspect_profiles.parquet`: Aspect polarity and praise ratios for each title.
+  - `user_aspect_profiles.parquet`: Discussion salience and affinity per user.
+
+### Stage 3: Multi-Model Candidate Retrieval
+Fits diverse recommendation algorithms with complementary inductive biases:
+1. **ALSModel (Implicit Alternating Least Squares):** Learns latent user and item factor matrices $U$ and $V$.
+2. **EASEModel (Embarrassingly Shallow Autoencoders):** Closed-form linear autoencoder $B = -P / \text{diag}(P)$ with $L_2$ regularization.
+3. **ItemKNNModel:** Chunked cosine item-to-item similarity matrix.
+
+### Stage 4: Review Evidence Store & Grounded Explanations
+- **Evidence Store (`pipeline/evidence.py`):** Indexes authentic review sentences with persistent citation IDs (`[part-0001.parquet:42]`).
+- **RAG Generation (`pipeline/explanations.py`):** Feeds retrieved evidence quotes into an LLM (Qwen2.5-3B, Gemini, or OpenAI) to generate concise rationales with citations.
+- **Structural Citation Verification:** Validates that every citation in the explanation matches a real retrieved review excerpt.
+
+### Stage 5: Candidate Fusion, Held-Out Evaluation, and Production Serving
+- **Reciprocal Rank Fusion (RRF):**
+  $$\text{Score}_{\text{RRF}}(i) = \sum_{m \in \{\text{ALS}, \text{EASE}, \text{ItemKNN}\}} \frac{1}{60 + \text{rank}_m(i)}$$
+- **Held-Out Test Metrics:** Evaluates Candidate Pool Recall, HR@10, HR@50, NDCG@10, and MRR.
+- **Production Serving (`backend/colab_launcher.py`):** Loads the precomputed model bundle (`meta_items.parquet`, `candidate_pool.npz`, `item_aspect_profiles.parquet`, `item_aspect_evidence.parquet`) and serves predictions via FastAPI and ngrok.
 
 ---
 
-## ⚡ 3. Real-Time Telemetry & Behavioral Signal Engine
+## ⚖️ 3. The LLM Critic Agent (Fact-Checker & Hallucination Police)
 
-Located in [`frontend/src/context/MovieContext.jsx`](file:///d:/Programming/Program/7th%20Sem%20Project/Recommender_System/frontend/src/context/MovieContext.jsx):
-
-### Tracked Dynamic Signals
-| Metric / Feature | Tracking Trigger | ML Significance |
-| :--- | :--- | :--- |
-| `movies_viewed_this_session` | Navigating to movie detail page | Session breadth and exploration velocity |
-| `movie_detail_opens` | Clicking a card or hero banner | Explicit curiosity / deep evaluation |
-| `trailer_watches` | Clicking "Watch Trailer" or "Play" | Strong positive intent signal |
-| `avg_hover_time_ms` | `onMouseEnter` to `onMouseLeave` on movie cards | Subconscious hesitation and visual interest |
-| `genre_clicks` | Selecting genre pills or tag badges | Real-time shifting genre affinity |
-| `preferred_genres_session` | Frequency-weighted list of session genres | Immediate topical filter |
-| `search_queries` | Debounced live search submissions | Explicit intent / specific target hunting |
-| `search_count` | Number of search operations | User indecision vs. direct navigation |
-| `watchlist_adds` / `removes` | Toggle buttons on cards and detail views | High-confidence binary preference |
-| `scroll_depth_avg` | Percentage of page scrolled | General user engagement & content scanning rate |
-| `session_duration_sec` | 5-second interval timer ticker | Fatigue, browsing session length |
-| `sort_by` & `current_genre_filter`| Active UI filters | Contextual constraints |
+Located in [`critic_agent/`](file:///Users/krishnakaushal/Desktop/btech-project/critic_agent/):
+- **Atomic Claim Decomposition:** Breaks draft LLM explanations into atomic factual statements.
+- **NLI Grounding:** Verifies each claim against review evidence and user telemetry (`SUPPORTED`, `CONTRADICTED`, `UNSUPPORTED`).
+- **Mathematical Scoring:**
+  $$\text{Score} = \max\left(0, \left(0.70 \times \text{Faithfulness} + 0.30 \times \text{Relevance}\right) - \left(0.25 \times N_{\text{contradicted}}\right)\right)$$
+- **Reflexion Loop:** If verdict is not `ACCEPTED` ($\text{Faithfulness} < 0.95$), the Critic provides targeted fixes to the Generator to revise the text until it converges.
 
 ---
 
-## 🤖 4. Recommendation Architecture
+## ⚡ 4. Dynamic "Mood Swings" Re-Ranking & Real-Time Telemetry
 
-The system is architected in two complementary layers:
-
-### Layer A: Client-Side Dynamic Scorer (Active / Phase 1)
-To ensure immediate responsiveness without requiring a running backend on day 1:
-1. **Cold Start**: Recommends the highest rated, universally acclaimed films when user history is empty.
-2. **Session-Weighted Scoring Formula**:
-   $$\text{Score} = (\text{Genre Matches} \times 0.6) + (\text{Search Matches} \times 0.3) + \left(\frac{\text{Rating}}{10} \times 0.1\right)$$
-3. **Exclusion Filter**: Excludes movies already added to the user's Watchlist.
-4. **Automated Interventions**: Triggers dynamic recommendations periodically or after critical thresholds (3+ interactions).
-
-### Layer B: Colab ML Model Integration Ready (Phase 2)
-The function `buildPayload()` formats an exact, normalized JSON payload ready for direct POST consumption by an inference server (FastAPI, Flask, or ngrok-tunneled Colab notebook):
-
-```json
-{
-  "session_id": "sess_42_1792749624000",
-  "user_id": "42",
-  "behavior": {
-    "movies_viewed_this_session": 4,
-    "genre_clicks": ["Sci-Fi", "Action", "Sci-Fi"],
-    "preferred_genres_session": ["Sci-Fi", "Action"],
-    "search_queries": ["Nolan", "Inception"],
-    "search_count": 2,
-    "trailer_watches": 1,
-    "watchlist_adds": 2,
-    "avg_hover_time_ms": 1420,
-    "scroll_depth_avg": 0.85,
-    "session_duration_sec": 145,
-    "watchlist_size": 2,
-    "watchlist_movie_ids": [1, 2]
-  },
-  "context": {
-    "device": "desktop",
-    "hour": 15,
-    "weekend": 0,
-    "current_genre_filter": "Sci-Fi",
-    "sort_by": "popularity"
-  },
-  "user_history": {
-    "watchlist_movie_ids": [1, 2],
-    "top_genres": ["Sci-Fi", "Action"]
-  }
-}
-```
-
----
-
-## 🖥️ 5. Key Pages & Visual Experience
-
-### 1. Home Page (`/`)
-- Dynamic hero carousel featuring top blockbuster movies with auto-rotation.
-- Netflix-style horizontal category rows (Trending, Sci-Fi, Crime, Drama, Animation).
-- User ID onboarding modal for session attribution.
-
-### 2. Browse & Explore (`/browse`)
-- Real-time search with instant filtering.
-- Genre pill filters (15 categories).
-- Minimum rating threshold slider.
-- Sorting options (Rating, Newest, Title).
-
-### 3. Movie Detail (`/movie/:id`)
-- Full-bleed cinematic backdrop gradient.
-- Interactive trailer player simulation with telemetry recording.
-- Watchlist toggle with toast notifications.
-- Cast, director, duration, and genre tags.
-- "More Like This" recommendation carousel.
-
-### 4. Watchlist (`/watchlist`)
-- Saved movies persisted in `localStorage`.
-- Direct quick-play and removal actions.
-
-### 5. Live Behavior Dashboard (`/dashboard`)
-- Real-time stat cards: Session Time, Movies Opened, Avg Hover Time, Watchlist Size.
-- Interactive Genre Interest radar/bar list.
-- Live Search Query log.
-- Current Active Recommendations with match percentages and explanations.
-- **Raw AI Payload JSON Inspector**: Lets you copy and test the exact data being fed to your model.
-
-### 6. Always-Available Telemetry HUDs
-- **Behavior Debug Panel** (bottom right): Collapsible drawer displaying live metrics with visual flash updates on state change.
-- **Recommendation Drawer** (sliding right panel): Appears dynamically or via the "Recs" button to present recommended movies based on recent browsing signals.
-
----
-
-## 🚀 6. Google Colab Cloud Model Integration (Active)
-
-The Google Colab live integration is fully implemented with **Dynamic Mood Swings Hybrid Re-Ranking**:
+Located in [`frontend/src/context/MovieContext.jsx`](file:///Users/krishnakaushal/Desktop/btech-project/frontend/src/context/MovieContext.jsx):
 
 ### The "Mood Swings" Problem & Solution
-- **The Problem**: A user may have a long-term profile / persona (e.g. loves Dramas and Sci-Fi), but today is having a *mood swing* and searching for Horror/Thriller movies. A model purely relying on `user_id` would fail to react to this immediate mood.
-- **The Solution**: 
-  1. The Colab trained model predicts candidate affinities based on `user_id` ($S_{\text{persona}}$).
-  2. The server extracts real-time session signals ($S_{\text{mood}}$) from genre pills clicked, active search terms, and dwell times.
-  3. The candidates are dynamically fused and re-ranked:
+- **The Problem:** A user might historically love Sci-Fi, but tonight is in the mood for Comedy. Standard collaborative filtering relies purely on historical `user_id` and fails to react to this immediate shift.
+- **The Solution:**
+  1. The server extracts the historical persona ($S_{\text{persona}}$) from the multi-retriever candidate pool.
+  2. The server extracts real-time session signals ($S_{\text{mood}}$) from active genre pills, search queries, and poster dwell times.
+  3. The scores are dynamically fused:
      $$\text{FinalScore} = \alpha \cdot S_{\text{persona}} + \beta \cdot S_{\text{mood}}$$
-     where $\beta$ automatically increases from $0.15 \to 0.60$ as session interaction velocity rises!
-
-### Files Created for Colab Bridge:
-1. **[`backend/colab_server.py`](file:///d:/Programming/Program/7th%20Sem%20Project/Recommender_System/backend/colab_server.py)**: Ready-to-run FastAPI + pyngrok script with CORS support, health check, and dynamic mood scoring.
-2. **[`backend/README_COLAB.md`](file:///d:/Programming/Program/7th%20Sem%20Project/Recommender_System/backend/README_COLAB.md)**: 3-step setup guide for Google Colab.
-3. **Frontend Colab Modal & Dashboard Badge**: In `Navbar.jsx` and `Dashboard.jsx`, you can paste your ngrok URL, ping `/health`, and view live Persona vs Mood weights.
+     where $\beta$ automatically increases from $0.15 \to 0.60$ as browsing interaction velocity rises.
 
 ---
 
-## 🏃 7. Running the Application
+## 📂 5. Directory & File Map
 
-The frontend is running on Vite:
-```powershell
-cd "d:\Programming\Program\7th Sem Project\Recommender_System\frontend"
+```
+btech-project/
+├── .env.example                     # Centralized environment variable template
+├── .gitignore                       # Prevents credential leakage
+├── README.md                        # Quickstart and overview guide
+├── PROJECT_SUMMARY.md               # Complete architecture document (this file)
+│
+├── 📁 notebooks/                    # Scientific Research & Production Notebooks
+│   └── 📄 pipeline_full_research.ipynb   # 133-cell end-to-end research pipeline (Amazon 5-core, ALS/EASE/ItemKNN, ABSA, Qwen RAG)
+│
+├── 📁 pipeline/                     # Modular Python Implementation of Stages 1–5
+│   ├── 📄 models.py                 # ALSModel, EASEModel, ItemKNNModel, RRF, Ranking Metrics
+│   ├── 📄 aspects.py                # AspectExtractor, AspectProfiler (VADER & ABSA)
+│   ├── 📄 evidence.py               # ReviewEvidenceStore with structural citations
+│   ├── 📄 explanations.py           # GroundedExplanationGenerator, CitationValidator
+│   └── 📄 test_pipeline.py          # Unit tests for the pipeline
+│
+├── 📁 critic_agent/                 # LLM Fact-Checker & Hallucination Police
+│   ├── 📄 critic.py                 # CriticAgent (Atomic Claim Decomposition + NLI Grounding)
+│   ├── 📄 generator.py              # GeneratorAgent (Initial drafting and critique revision)
+│   ├── 📄 orchestrator.py           # ActorCriticOrchestrator (Multi-turn Reflexion loop)
+│   ├── 📄 pipeline_bridge.py        # ExplanationVerifier (Citation + NLI validation)
+│   ├── 📄 provider.py               # Unified client: Gemini API, OpenAI, or MockProvider
+│   ├── 📄 schemas.py                # Pydantic V2 schemas (AtomicClaim, CritiqueReport, Verdict)
+│   ├── 📄 cli.py                    # Rich interactive terminal UI and benchmark runner
+│   └── 📄 test_critic.py            # Unit tests for the Critic Agent
+│
+├── 📁 backend/                      # Production Serving & Model Bundle
+│   ├── 📄 colab_launcher.py         # Production server launching Stage 5 precomputed bundles (--bundle)
+│   ├── 📄 README_COLAB.md           # Instructions for running in Google Colab with ngrok
+│   └── 📁 model_bundle/             # Parquet & NPZ precomputed artifacts for immediate serving
+│
+└── 📁 frontend/                     # Cinematic Web Application (React 19 + Vite)
+    ├── 📁 src/
+    │   ├── 📁 context/MovieContext.jsx # In-session telemetry tracker & dynamic hybrid scorer
+    │   ├── 📁 components/           # RecommendationPanel, BehaviorDebugPanel, Navbar
+    │   ├── 📁 pages/                # Home, Browse, MovieDetail, Watchlist, Dashboard
+    │   └── 📁 data/movies.js        # Rich catalog with genres & metadata matching model bundle
+    └── 📄 package.json              # React 19, Lucide React, React Router 7, Vite
+```
+
+---
+
+## 🏃 6. Running the Entire System
+
+### Step 1: Run the Backend Server
+```bash
+./venv/bin/python backend/colab_launcher.py --bundle backend/model_bundle --port 8000
+```
+
+### Step 2: Run the Frontend
+```bash
+cd frontend
 npm run dev
 ```
-Accessible at: **`http://localhost:5173/`**
-- Dashboard view: **`http://localhost:5173/dashboard`**
-- Browse view: **`http://localhost:5173/browse`**
+Open **`http://localhost:5173`** to interact with the full system.
+
+### Step 3: Run the Critic Agent Demo
+```bash
+./venv/bin/python -m critic_agent.cli --demo
+```

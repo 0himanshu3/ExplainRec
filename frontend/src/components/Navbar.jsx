@@ -9,7 +9,8 @@ export default function Navbar() {
   const {
     userId, setUserId, watchlist, addToast,
     colabUrl, saveColabUrl, colabStatus, testColabConnection,
-    recommend, isRecommending
+    recommend, isRecommending,
+    recommendations, showRecPanel, setShowRecPanel
   } = useMovies();
 
   const [scrolled, setScrolled]   = useState(false);
@@ -118,6 +119,42 @@ export default function Navbar() {
         <div className="navbar-right">
           <button className="navbar-search-btn" onClick={() => setSearchOpen(true)} id="navbar-search-btn" title="Search movies">
             <Search size={18} />
+          </button>
+
+          {/* For You Recommendations Toggle */}
+          <button
+            onClick={() => {
+              if (!showRecPanel && recommendations.length === 0) {
+                recommend();
+              }
+              setShowRecPanel(prev => !prev);
+            }}
+            id="for-you-toggle-btn"
+            style={{
+              display: 'flex', alignItems: 'center', gap: 6,
+              background: showRecPanel ? 'rgba(99,102,241,0.2)' : 'var(--bg-glass-hover)',
+              border: `1px solid ${showRecPanel ? 'var(--accent)' : 'var(--border)'}`,
+              borderRadius: 'var(--radius-pill)',
+              padding: '5px 12px',
+              fontSize: '0.74rem',
+              fontWeight: 600,
+              color: showRecPanel ? 'var(--accent)' : 'var(--text-secondary)',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease',
+            }}
+            title="Toggle For You Recommendations"
+          >
+            <Sparkles size={13} style={{ color: 'var(--accent)' }} />
+            <span>For You</span>
+            {recommendations.length > 0 && (
+              <span style={{
+                background: 'var(--accent)', color: 'white',
+                fontSize: '0.62rem', fontWeight: 700, padding: '0 5px',
+                borderRadius: 999
+              }}>
+                {recommendations.length}
+              </span>
+            )}
           </button>
 
           {/* Colab Status Pill */}
